@@ -209,11 +209,9 @@ public class BabyRat {
    * Becomes a Rat King when the engine allows it here. The engine owns the legality rules: seven
    * of our Baby Rats in this 3x3 counting this one, every tile on the map and passable, no cat or
    * Rat King in it, and the team king cap. It absorbs the other rats in the square.
-   * Policy, not engine rules: at most one promotion per game, none after round 1200, keep the
-   * spending reserve, and only while a king reports income that could feed another king. Every
-   * king eats food each round and runs its own spawn budget, and each promotion turns seven
-   * workers into one king. In the 7-map comparison against team main e82c077, promotion without
-   * the income check starved every king on minimaze and safelycontained, even when capped at one.
+   * Sprint 4 policy: allow two early promotions before the engine cutoff, retaining the spending
+   * reserve and fresh surplus-income signal. The signal reflects recent income, so it cannot
+   * guarantee future food or that three kings survive together. Verify those in engine replays.
    */
   private boolean tryBecomeRatKing(RobotController rc) throws GameActionException {
     if (isLatePromotionWindow(rc)) {
@@ -221,7 +219,7 @@ public class BabyRat {
     }
     if (rc.getRoundNum() > GameConstants.RAT_KING_CUTOFF_ROUND
         || !FoodBudget.canSpend(rc.getGlobalCheese(), GameConstants.RAT_KING_UPGRADE_CHEESE_COST)
-        || KingSignal.promotionRecorded(rc)
+        || KingSignal.earlyPromotionLimitReached(rc)
         || !KingSignal.promotionFunded(rc)
         || !rc.canBecomeRatKing()) {
       return false;

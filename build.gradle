@@ -269,8 +269,8 @@ jacocoTestCoverageVerification {
       limit {
         counter = 'LINE'
         value = 'COVEREDRATIO'
-        // Sprint 2 requires strictly more than 20%; 21% provides a clear margin.
-        minimum = 0.21
+        // Sprint 4 requires strictly more than 70%; 71% provides a clear margin.
+        minimum = 0.71
       }
     }
   }

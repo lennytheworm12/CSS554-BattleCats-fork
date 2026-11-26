@@ -7,7 +7,7 @@ import battlecode.common.RobotInfo;
 import battlecode.common.UnitType;
 
 /**
- * Fresh home coordinates and promotion funding from one king. With two kings, only the king that
+ * Fresh home coordinates and promotion funding from one king. With multiple kings, only the king that
  * owns the signal publishes them, so every rat is told the same home; the other king only stamps
  * SECOND_KING_SLOT.
  */
@@ -23,8 +23,7 @@ public final class KingSignal {
                                                 //after RK was cut off for using too much bytecode
   // Experimental freshness window: accept the previous king turn plus timestamp quantization.
   private static final int MAX_AGE_ROUNDS = 3;
-  // Set by the first promoted king and never cleared, so a team forms at most one extra king
-  // per game even if that king later dies.
+  // Retains the existing early/late promotion marker for the late rally policy.
   private static final int PROMOTION_SLOT = 3;
   // PROMOTION_SLOT value written by a late promotion; 1 marks an earlier, income-funded one.
   private static final int LATE_PROMOTION = 2;
@@ -36,6 +35,9 @@ public final class KingSignal {
   private static final int RALLY_Y_SLOT = 6;
   // Two-round stamp from any king that does not own the home signal, i.e. a second king.
   private static final int SECOND_KING_SLOT = 7;
+  // Sprint 4 policy: record successful early promotions separately from the late-game flag.
+  private static final int EARLY_PROMOTION_COUNT_SLOT = 8;
+  private static final int EARLY_PROMOTION_LIMIT = 2;
 
 
   //PUBLIC METHODS
@@ -92,7 +94,19 @@ public final class KingSignal {
    * is a king from that moment, which the engine requires for shared-memory writes.
    */
   public static void recordPromotion(RobotController rc) throws GameActionException {
+    int count = earlyPromotionCount(rc);
+    rc.writeSharedArray(EARLY_PROMOTION_COUNT_SLOT, Math.min(EARLY_PROMOTION_LIMIT, count + 1));
     rc.writeSharedArray(PROMOTION_SLOT, 1);
+  }
+
+  /** Stops early expansion after two successful promotions, including a legacy promotion flag. */
+  public static boolean earlyPromotionLimitReached(RobotController rc) throws GameActionException {
+    return earlyPromotionCount(rc) >= EARLY_PROMOTION_LIMIT;
+  }
+
+  private static int earlyPromotionCount(RobotController rc) throws GameActionException {
+    int count = rc.readSharedArray(EARLY_PROMOTION_COUNT_SLOT);
+    return count == 0 && promotionRecorded(rc) ? 1 : count;
   }
 
   /** Publishes whether this king's recent income could feed another king. Kings only. */

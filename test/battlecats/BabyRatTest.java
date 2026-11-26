@@ -53,22 +53,25 @@ public class BabyRatTest {
   }
 
   @Test
-  public void aTeamPromotesAtMostOneBabyRatPerGame() throws Exception {
-    // SPEC: Team policy: one extra king per game; the new king records it in shared memory.
-    // VALUE: The promoted rat writes the flag, and a later rat in a valid square stays a worker.
-    // SCENARIO: The first rat promotes; a second rat with a fresh valid square then takes a turn.
-    // PREVENTS: Repeated promotions starving every king, as uncapped promotion did on minimaze.
-    World first = validWorld();
-    new BabyRat(1).takeTurn(first.rc);
-    assertEquals(1, first.upgrades);
-    assertEquals(1, first.shared[3]);
+  public void twoEarlyPromotionsAreRecordedAndAThirdIsRejected() throws Exception {
+    int[] shared = validWorld().shared;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      World world = validWorld();
+      System.arraycopy(shared, 0, world.shared, 0, shared.length);
+      new BabyRat(attempt).takeTurn(world.rc);
+      assertEquals(attempt <= 2 ? 1 : 0, world.upgrades);
+      assertEquals(Math.min(attempt, 2), world.shared[8]);
+      shared = world.shared;
+    }
+  }
 
-    World second = validWorld();
-    second.shared[3] = first.shared[3];
-    new BabyRat(2).takeTurn(second.rc);
-
-    assertEquals(0, second.upgrades);
-    assertEquals(400, second.cheese);
+  @Test
+  public void legacyPromotionFlagCountsAsOneEarlyPromotion() throws Exception {
+    World world = validWorld();
+    world.shared[3] = 1;
+    new BabyRat(1).takeTurn(world.rc);
+    assertEquals(1, world.upgrades);
+    assertEquals(2, world.shared[8]);
   }
 
   @Test
