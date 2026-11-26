@@ -89,3 +89,11 @@ classDiagram
 | Complexity CSV and refactoring example | Run report script and record before/after |
 | Current official rank and scrimmage results | Pending portal results |
 | Sprint 4 PM, board, final reflection | Confirm with team |
+
+## Validation on November 26
+
+The starter behavior commit is 6cf0be7, compared with team main 1cd7d80 using engine 1.2.6. The scaffold passed 133 unit tests with zero failures or errors, the engine verifier, and the 71% gate. JaCoCo recorded 781/806 lines covered (96.90%). The reporting script generated 85 method rows.
+
+Four smoke matches on DefaultSmall and DefaultMedium, both starting sides, finished 2–2 with equal total deliveries (15,040 each). This is a smoke comparison only. Read KingsFormed and PeakKings in the saved results and capture a separate three-king replay before claiming compliance. The next useful implementation is an early formation strategy if the engine-legal formation never arises naturally.
+
+Local evidence is matches/sim-20261126-233953-1273f0. Run the seven-map comparison and regenerate all release evidence after behavior changes.

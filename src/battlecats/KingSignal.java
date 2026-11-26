@@ -7,8 +7,8 @@ import battlecode.common.RobotInfo;
 import battlecode.common.UnitType;
 
 /**
- * Fresh home coordinates and promotion funding from one king. With multiple kings, only the king that
- * owns the signal publishes them, so every rat is told the same home; the other king only stamps
+ * Fresh home coordinates and promotion funding from one king. With multiple kings, the signal owner
+ * publishes them, so every rat is told the same home; the other kings only stamp
  * SECOND_KING_SLOT.
  */
 public final class KingSignal {
