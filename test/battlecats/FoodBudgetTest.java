@@ -275,4 +275,19 @@ public class FoodBudgetTest {
     }
     assertTrue(budget.canFeedAnotherKing());
   }
+
+  @Test
+  public void underAttackAllowsEmergencyDefenseSpawningUpToSixtyDownToRebuildFloor() {
+    Object[][] cases = {
+      {"under attack at cost 40 below 800 floor", 300, 40, true, true},
+      {"under attack at cost 60 exactly at 100 floor", 160, 60, true, true},
+      {"under attack at cost 60 one below 100 floor", 159, 60, true, false},
+      {"under attack capped above cost 60 without growth credit", 500, 70, true, false},
+      {"peaceful at cost 40 still respects 800 floor", 300, 40, false, false},
+    };
+    for (Object[] c : cases) {
+      assertEquals((String) c[0], c[4],
+          new FoodBudget().canSpawn((int) c[1], (int) c[2], (boolean) c[3]));
+    }
+  }
 }
