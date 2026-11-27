@@ -20,15 +20,20 @@ public class BabyRat {
   private static final int IGNORE_TARGET_ROUNDS = 40;
   // Experimental cargo target, not an engine limit: bank a full 20-cheese load too.
   private static final int RETURN_CHEESE_THRESHOLD = 20;
-  // Experiment: through round 250 opponents delivered about 36 cheese per trip and we delivered
-  // 21. A worker holding 20 to 39 cheese may keep collecting close, safe piles before going home.
-  // Untuned experimental cap, not an engine limit: about two 20-cheese piles per trip.
+  // Experiment: scale target cargo with distance from the king so far-field trips amortize
+  // travel time instead of walking 25 tiles home with 20 cheese. Close trips keep the 40 cap.
   private static final int TOP_UP_CHEESE_LIMIT = 40;
-  // Untuned experiment: r^2 16 (four tiles) keeps each detour to a few moves from the worker.
-  private static final int TOP_UP_RANGE_SQUARED = 16;
-  // Experiment: bounds the whole detour, including several small piles or one that walls or other
-  // rats make unreachable.
+  private static final int MID_RANGE_SQUARED = 100;
+  private static final int MID_TOP_UP_CHEESE_LIMIT = 60;
+  private static final int FAR_RANGE_SQUARED = 225;
+  private static final int FAR_TOP_UP_CHEESE_LIMIT = 80;
+  // Engine rule: Baby Rat vision cone radius squared is 20; grab any visible safe pile nearby.
+  private static final int TOP_UP_RANGE_SQUARED = UnitType.BABY_RAT.visionConeRadiusSquared;
+  // Experiment: bounds the whole detour, slightly longer when collecting a larger far-field load.
   private static final int TOP_UP_MAX_ROUNDS = 10;
+  private static final int FAR_TOP_UP_MAX_ROUNDS = 18;
+  // Experiment: return with cargo if wounded so carried cheese is not lost in a skirmish.
+  private static final int HURT_RETURN_HEALTH = 40;
   // Experiment: three more bites kill a Baby Rat at this health.
   private static final int RETREAT_HEALTH = 30;
   // Experiment: on default maps 3mice kept 0-4 raiders just inside our half and most deaths on
@@ -110,15 +115,22 @@ public class BabyRat {
       findCheese(rc);
     }
 
-    //
+    //if we're not returning but have adjacent cheese we can pick up (zero action/move cooldown)
+    boolean pickedUp = !returning && pickUp(rc);
+    if (pickedUp) {
+      if (returnFoodIfNeeded(rc, observations)) {
+        return;
+      }
+      // pickUpCheese does not consume movement cooldown: re-evaluate role and keep moving.
+      toppingUp = shouldTopUp(rc, observations);
+      returning = rc.getRawCheese() >= RETURN_CHEESE_THRESHOLD && !toppingUp;
+      if (!returning && !scanningForHome && !toppingUp) {
+        findCheese(rc);
+      }
+    }
     MapLocation objective = returning ? kingLocation : cheeseTarget;
     if (scanningForHome) {
       objective = null;
-    }
-    //if we're not returning but have a cheese target that we can pick up
-    boolean pickedUp = !returning && pickUp(rc);
-    if (pickedUp && returnFoodIfNeeded(rc, observations)) {
-      return;
     }
 
     // Cat engagement gets the current sighting before economic navigation can turn it out of view.
@@ -191,10 +203,6 @@ public class BabyRat {
     }
     //RUN AWAY!!!
     if (CatTactics.retreat(rc, observations, objective)) {
-      return;
-    }
-    //if we did pick up cheese, but didn't do anything else, don't do any thing more
-    if (pickedUp) {
       return;
     }
 
@@ -376,13 +384,14 @@ public class BabyRat {
   }
 
   /**
-   * Returns whether a loaded worker should detour to a close pile before going home. It may take
-   * several piles while it holds 20 to 39 cheese, for at most TOP_UP_MAX_ROUNDS in total. It never
-   * delays cargo when food is low, the king is unknown, or a cat or enemy is in view.
+   * Returns whether a loaded worker should keep collecting safe visible piles before going home.
+   * The target cargo scales with distance from the king (40 close, 60 mid, 80 far). Never delays
+   * cargo when wounded, food is low, the king is unknown, in transfer range, or a threat is seen.
    */
   private boolean shouldTopUp(RobotController rc, RobotInfo[] robots) throws GameActionException {
     int cargo = rc.getRawCheese();
-    if (cargo < RETURN_CHEESE_THRESHOLD || cargo >= TOP_UP_CHEESE_LIMIT) {
+    int limit = topUpCheeseLimit(rc);
+    if (cargo < RETURN_CHEESE_THRESHOLD || cargo >= limit || rc.getHealth() <= HURT_RETURN_HEALTH) {
       topUpStartRound = -1;
       return false;
     }
@@ -390,8 +399,9 @@ public class BabyRat {
     if (topUpStartRound < 0) {
       topUpStartRound = round;
     }
+    int maxRounds = limit > TOP_UP_CHEESE_LIMIT ? FAR_TOP_UP_MAX_ROUNDS : TOP_UP_MAX_ROUNDS;
     // A worker already in transfer range banks its load instead of walking away from the king.
-    if (round - topUpStartRound >= TOP_UP_MAX_ROUNDS || kingLocation == null
+    if (round - topUpStartRound >= maxRounds || kingLocation == null
         || kingInTransferRange(rc)
         || FoodBudget.needsDelivery(rc.getGlobalCheese())) {
       cheeseTarget = null;
@@ -411,6 +421,20 @@ public class BabyRat {
       return false;
     }
     return true;
+  }
+
+  private int topUpCheeseLimit(RobotController rc) {
+    if (kingLocation == null) {
+      return TOP_UP_CHEESE_LIMIT;
+    }
+    int distSq = rc.getLocation().distanceSquaredTo(kingLocation);
+    if (distSq > FAR_RANGE_SQUARED) {
+      return FAR_TOP_UP_CHEESE_LIMIT;
+    }
+    if (distSq > MID_RANGE_SQUARED) {
+      return MID_TOP_UP_CHEESE_LIMIT;
+    }
+    return TOP_UP_CHEESE_LIMIT;
   }
 
   private boolean kingInTransferRange(RobotController rc) {
@@ -641,15 +665,33 @@ public class BabyRat {
     return true;
   }
 
-  //function for picking up a cheeseTarget that we're right next to 
-  //CHANGE: consider expanding it for also pick up enemy baby rats so we don't need 2 functions
+  /**
+   * Picks up any cheese within pickup range (r^2 <= 2). Engine rule: pickUpCheese costs neither
+   * action nor movement cooldown, so sweeping adjacent tiles collects multiple piles in one turn.
+   */
   private boolean pickUp(RobotController rc) throws GameActionException {
+    boolean picked = false;
     if (cheeseTarget != null && rc.canPickUpCheese(cheeseTarget)) {
       rc.pickUpCheese(cheeseTarget);
       cheeseTarget = null;
-      return true;
+      picked = true;
     }
-    return false;
+    MapLocation here = rc.getLocation();
+    int round = rc.getRoundNum();
+    for (Direction dir : Direction.allDirections()) {
+      MapLocation tile = here.add(dir);
+      if (tile.equals(ignoredCheese) && round < ignoreUntilRound) {
+        continue;
+      }
+      if (rc.canPickUpCheese(tile)) {
+        rc.pickUpCheese(tile);
+        if (tile.equals(cheeseTarget)) {
+          cheeseTarget = null;
+        }
+        picked = true;
+      }
+    }
+    return picked;
   }
 
   //function for 

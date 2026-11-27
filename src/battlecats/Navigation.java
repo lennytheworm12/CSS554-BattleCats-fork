@@ -12,8 +12,11 @@ public class Navigation {
     //PUBLIC VARS
 
     //PRIVATE VARS
+    // Experimental bound: long enough to clear walls on maze maps (e.g. minimaze, pipes,
+    // safelycontained) before flipping wall-hug direction to escape deep dead ends.
+    private static final int MAX_WALL_STEPS = 48;
     private final Random random;
-    private final boolean clockwise;
+    private boolean clockwise;
     private MapLocation destination;
     private MapLocation waypoint;
     private int waypointRound;
@@ -64,16 +67,25 @@ public class Navigation {
             followingWall = false;
             wallSteps = 0;
         }
-        // Moving robots are temporary obstacles. Periodically retry the direct
-        // route instead of circling forever around a blockage that has gone away.
-        if (followingWall && wallSteps >= 8) {
+        // If wall-following ran too long without closing in, flip hug side and retry direct.
+        if (followingWall && wallSteps >= MAX_WALL_STEPS) {
             followingWall = false;
             wallSteps = 0;
+            clockwise = !clockwise;
         }
         Direction direct = here.directionTo(target);
         int distance = here.distanceSquaredTo(target);
-        if ((!followingWall || distance < hitDistance) && rc.canMove(direct)) {
+        // Leave wall-following when strictly closer with a clear direct step, or when a temporary
+        // blockage has cleared completely (the whole forward arc toward target is open).
+        boolean clearedTemporaryBlock = followingWall
+                && wallSteps >= 1
+                && rc.canMove(direct)
+                && rc.canMove(direct.rotateLeft())
+                && rc.canMove(direct.rotateRight());
+        if ((!followingWall || distance < hitDistance || clearedTemporaryBlock)
+                && rc.canMove(direct)) {
             followingWall = false;
+            wallSteps = 0;
             step(rc, direct);
             return;
         }
@@ -84,13 +96,25 @@ public class Navigation {
             wallSteps = 0;
         }
         Direction candidate = wallDirection;
+        boolean hitMapEdge = false;
         for (int i = 0; i < 8; i++) {
-            if (rc.canMove(candidate)) {
+            MapLocation next = here.add(candidate);
+            if (!rc.onTheMap(next)) {
+                hitMapEdge = true;
+            } else if (rc.canMove(candidate)) {
+                if (hitMapEdge) {
+                    // Bounced off a map boundary while hugging a wall: flip direction so we
+                    // route around the opposite side instead of tracing the whole map border.
+                    clockwise = !clockwise;
+                    followingWall = false;
+                    wallSteps = 0;
+                } else {
+                    wallSteps++;
+                    wallDirection = clockwise
+                            ? candidate.rotateLeft().rotateLeft()
+                            : candidate.rotateRight().rotateRight();
+                }
                 step(rc, candidate);
-                wallSteps++;
-                wallDirection = clockwise
-                        ? candidate.rotateLeft().rotateLeft()
-                        : candidate.rotateRight().rotateRight();
                 return;
             }
             candidate = clockwise ? candidate.rotateRight() : candidate.rotateLeft();

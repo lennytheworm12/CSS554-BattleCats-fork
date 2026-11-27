@@ -453,10 +453,13 @@ public class CollectorTest {
       world.takeTurn(new BabyRat(world.id));
 
       boolean shouldReturn = cargo >= 20;
+      boolean crossesThresholdAfterPickup = !shouldReturn && cargo + 5 >= 20;
+      int expectedDelivered = shouldReturn ? cargo : (crossesThresholdAfterPickup ? cargo + 5 : 0);
+      int expectedRemaining = shouldReturn || crossesThresholdAfterPickup ? 0 : cargo + 5;
       assertEquals("Delivered from starting load " + cargo,
-          shouldReturn ? cargo : 0, world.delivered);
+          expectedDelivered, world.delivered);
       assertEquals("Cargo remaining from starting load " + cargo,
-          shouldReturn ? 0 : cargo + 5, world.rawCheese);
+          expectedRemaining, world.rawCheese);
       assertEquals("A returning worker leaves the other pile alone",
           shouldReturn ? Collections.emptyList() : Arrays.asList(anotherPile), world.pickups);
     }
@@ -611,6 +614,68 @@ public class CollectorTest {
             world.nextRound();
         }
         assertEquals("Cleared traffic must not leave the rat walking in a cycle", destination, world.location);
+    }
+
+    @Test
+    public void navigationClearsWallLongerThanEightSteps() throws Exception {
+        World world = new World(at(6, 10), Direction.EAST);
+        for (int y = 4; y <= 16; y++) {
+            world.walls.add(at(7, y));
+        }
+        Navigation navigation = new Navigation(world.id);
+        MapLocation destination = at(10, 10);
+
+        for (int i = 0; i < 45 && !world.location.equals(destination); i++) {
+            navigation.moveToward(world.rc, destination);
+            world.nextRound();
+        }
+        assertEquals("BugNav must clear walls wider than the old 8-step reset",
+                destination, world.location);
+    }
+
+    @Test
+    public void workerSweepsAdjacentPilesAndMovesInSameTurn() throws Exception {
+        World world = new World(at(5, 5), Direction.EAST);
+        world.robots.add(king(101, Team.A, at(15, 5)));
+        world.shared[0] = 15;
+        world.shared[1] = 5;
+        world.shared[2] = 1;
+        MapLocation pile1 = at(6, 5);
+        MapLocation pile2 = at(6, 6);
+        world.cheese.put(pile1, 15);
+        world.cheese.put(pile2, 10);
+
+        world.takeTurn(new BabyRat(world.id));
+
+        assertEquals(25, world.rawCheese);
+        assertEquals(2, world.pickups.size());
+        assertNotEquals("Worker must still move in the same turn after picking up cheese",
+                at(5, 5), world.location);
+    }
+
+    @Test
+    public void farFromKingWorkerTopsUpBeyondFortyUnlessWounded() throws Exception {
+        Object[][] cases = {
+          {"far and healthy tops up at 45", 100, true},
+          {"far and wounded returns at 45", 40, false},
+        };
+        for (Object[] c : cases) {
+            World world = new World(at(2, 2), Direction.EAST);
+            world.robots.add(king(101, Team.A, at(20, 2)));
+            world.shared[0] = 20;
+            world.shared[1] = 2;
+            world.shared[2] = 1;
+            world.rawCheese = 45;
+            world.health = (int) c[1];
+            MapLocation pile = at(3, 2);
+            world.cheese.put(pile, 10);
+
+            world.takeTurn(new BabyRat(world.id));
+
+            assertEquals((String) c[0],
+                    (boolean) c[2] ? Arrays.asList(pile) : Collections.emptyList(),
+                    world.pickups);
+        }
     }
 
     private static World collectorWorld() {
