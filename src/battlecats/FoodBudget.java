@@ -79,6 +79,8 @@ public final class FoodBudget {
   private long windowNetIncome;
   private int bankAtPreviousBoundary;
   private long growthCredit;
+  // Positive income harvested by this king during the current turn, folded into the next window slot.
+  private long turnMinedIncome;
 
 
   //PUBLIC METHODS
@@ -103,11 +105,32 @@ public final class FoodBudget {
     if (hasBankSnapshot) {
       long change = (long) globalCheese - bankAtPreviousBoundary;
       growthCredit = Math.max(0, Math.min(MAX_GROWTH_CREDIT, growthCredit + change));
-      recordWindowChange(change);
+      recordWindowChange(change + turnMinedIncome);
+      turnMinedIncome = 0;
     }
     // Advance the baseline now too, so an interrupted turn cannot count the same income twice.
     bankAtPreviousBoundary = globalCheese;
     hasBankSnapshot = true;
+  }
+
+  /**
+   * Records positive cheese harvested directly by this king during its turn (e.g., pickUpCheese).
+   * Credits growth immediately, advances the turn baseline so an interrupted turn cannot
+   * double-count it, and folds it into the rolling income window on the next turn boundary.
+   */
+  public void recordIncome(int amount) {
+    if (amount < 0) {
+      throw new IllegalArgumentException("Income amount cannot be negative");
+    }
+    if (amount == 0) {
+      return;
+    }
+    growthCredit = Math.min(MAX_GROWTH_CREDIT, growthCredit + amount);
+    turnMinedIncome += amount;
+    if (hasBankSnapshot) {
+      bankAtPreviousBoundary = (int) Math.min(Integer.MAX_VALUE,
+          (long) bankAtPreviousBoundary + amount);
+    }
   }
 
   /**
