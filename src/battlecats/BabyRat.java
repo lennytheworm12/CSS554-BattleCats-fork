@@ -20,19 +20,24 @@ public class BabyRat {
   private static final int IGNORE_TARGET_ROUNDS = 40;
   // Experimental cargo target, not an engine limit: bank a full 20-cheese load too.
   private static final int RETURN_CHEESE_THRESHOLD = 20;
-  // Experiment: scale target cargo with distance from the king so far-field trips amortize
-  // travel time instead of walking 25 tiles home with 20 cheese. Close trips keep the 40 cap.
+  // Untuned experiments: scale target cargo with distance from the king so far-field trips
+  // amortize travel time instead of walking 25 tiles home with 20 cheese. Tradeoff: carried
+  // cheese slows movement by GameConstants.CHEESE_COOLDOWN_PENALTY (0.01 per cheese) and risks
+  // more cargo if killed, versus fewer round trips. Close trips (<= 10 tiles) keep the 40 cap.
   private static final int TOP_UP_CHEESE_LIMIT = 40;
   private static final int MID_RANGE_SQUARED = 100;
   private static final int MID_TOP_UP_CHEESE_LIMIT = 60;
   private static final int FAR_RANGE_SQUARED = 225;
   private static final int FAR_TOP_UP_CHEESE_LIMIT = 80;
-  // Engine rule: Baby Rat vision cone radius squared is 20; grab any visible safe pile nearby.
+  // Untuned experiment: allow top-up detours out to the Baby Rat's full vision cone radius
+  // (engine constant visionConeRadiusSquared = 20, up from 16).
   private static final int TOP_UP_RANGE_SQUARED = UnitType.BABY_RAT.visionConeRadiusSquared;
-  // Experiment: bounds the whole detour, slightly longer when collecting a larger far-field load.
+  // Untuned experiments: bound the total top-up detour; mid and far loads (60-80) get a longer
+  // window than close loads (40).
   private static final int TOP_UP_MAX_ROUNDS = 10;
-  private static final int FAR_TOP_UP_MAX_ROUNDS = 18;
-  // Experiment: return with cargo if wounded so carried cheese is not lost in a skirmish.
+  private static final int EXTENDED_TOP_UP_MAX_ROUNDS = 18;
+  // Untuned experiment: out of 100 max HP (and above RETREAT_HEALTH = 30), return with cargo
+  // once down to 40 HP so a wounded carrier banks its cheese before dying to a skirmish.
   private static final int HURT_RETURN_HEALTH = 40;
   // Experiment: three more bites kill a Baby Rat at this health.
   private static final int RETREAT_HEALTH = 30;
@@ -115,7 +120,7 @@ public class BabyRat {
       findCheese(rc);
     }
 
-    //if we're not returning but have adjacent cheese we can pick up (zero action/move cooldown)
+    // If we are not returning and have adjacent cheese in view, pick up (zero action/move cooldown).
     boolean pickedUp = !returning && pickUp(rc);
     if (pickedUp) {
       if (returnFoodIfNeeded(rc, observations)) {
@@ -184,6 +189,26 @@ public class BabyRat {
     //try to pick up cheese
     } else if (!pickedUp) {
       pickedUp = pickUp(rc);
+      if (pickedUp) {
+        if (returnFoodIfNeeded(rc, observations)) {
+          return;
+        }
+        // Re-evaluate role after a post-turn pickup so crossing the threshold returns or delivers
+        // instead of wandering with a null cheeseTarget.
+        toppingUp = shouldTopUp(rc, observations);
+        returning = rc.getRawCheese() >= RETURN_CHEESE_THRESHOLD && !toppingUp;
+        if (!returning && !scanningForHome && !toppingUp) {
+          findCheese(rc);
+        }
+        objective = scanningForHome ? null : (returning ? kingLocation : cheeseTarget);
+        if (returning) {
+          rememberKing(rc);
+          if (deliver(rc)) {
+            CatTactics.retreat(rc, observations, kingLocation);
+            return;
+          }
+        }
+      }
     }
     //decide if we need to return food
     if (returnFoodIfNeeded(rc, observations)) {
@@ -399,7 +424,7 @@ public class BabyRat {
     if (topUpStartRound < 0) {
       topUpStartRound = round;
     }
-    int maxRounds = limit > TOP_UP_CHEESE_LIMIT ? FAR_TOP_UP_MAX_ROUNDS : TOP_UP_MAX_ROUNDS;
+    int maxRounds = limit > TOP_UP_CHEESE_LIMIT ? EXTENDED_TOP_UP_MAX_ROUNDS : TOP_UP_MAX_ROUNDS;
     // A worker already in transfer range banks its load instead of walking away from the king.
     if (round - topUpStartRound >= maxRounds || kingLocation == null
         || kingInTransferRange(rc)
@@ -671,11 +696,6 @@ public class BabyRat {
    */
   private boolean pickUp(RobotController rc) throws GameActionException {
     boolean picked = false;
-    if (cheeseTarget != null && rc.canPickUpCheese(cheeseTarget)) {
-      rc.pickUpCheese(cheeseTarget);
-      cheeseTarget = null;
-      picked = true;
-    }
     MapLocation here = rc.getLocation();
     int round = rc.getRoundNum();
     for (Direction dir : Direction.allDirections()) {

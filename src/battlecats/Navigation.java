@@ -22,6 +22,7 @@ public class Navigation {
     private int waypointRound;
     private boolean followingWall;
     private Direction wallDirection;
+    private MapLocation blockedTile;
     private int hitDistance;
     private int wallSteps;
 
@@ -65,26 +66,28 @@ public class Navigation {
         if (!target.equals(destination)) {
             destination = target;
             followingWall = false;
+            blockedTile = null;
             wallSteps = 0;
         }
         // If wall-following ran too long without closing in, flip hug side and retry direct.
         if (followingWall && wallSteps >= MAX_WALL_STEPS) {
             followingWall = false;
+            blockedTile = null;
             wallSteps = 0;
             clockwise = !clockwise;
         }
         Direction direct = here.directionTo(target);
         int distance = here.distanceSquaredTo(target);
-        // Leave wall-following when strictly closer with a clear direct step, or when a temporary
-        // blockage has cleared completely (the whole forward arc toward target is open).
+        // Leave wall-following when strictly closer with a clear direct step, or when the
+        // specific tile that triggered wall-following is now visible and clear (temporary robot
+        // traffic moved away, or obstacle was dug), or when surrounded by open space (lost wall).
         boolean clearedTemporaryBlock = followingWall
-                && wallSteps >= 1
                 && rc.canMove(direct)
-                && rc.canMove(direct.rotateLeft())
-                && rc.canMove(direct.rotateRight());
+                && (tileNowClear(rc, blockedTile) || allNeighborsOpen(rc));
         if ((!followingWall || distance < hitDistance || clearedTemporaryBlock)
                 && rc.canMove(direct)) {
             followingWall = false;
+            blockedTile = null;
             wallSteps = 0;
             step(rc, direct);
             return;
@@ -93,6 +96,7 @@ public class Navigation {
             followingWall = true;
             hitDistance = distance;
             wallDirection = direct;
+            blockedTile = here.add(direct);
             wallSteps = 0;
         }
         Direction candidate = wallDirection;
@@ -107,6 +111,7 @@ public class Navigation {
                     // route around the opposite side instead of tracing the whole map border.
                     clockwise = !clockwise;
                     followingWall = false;
+                    blockedTile = null;
                     wallSteps = 0;
                 } else {
                     wallSteps++;
@@ -119,6 +124,23 @@ public class Navigation {
             }
             candidate = clockwise ? candidate.rotateRight() : candidate.rotateLeft();
         }
+    }
+
+    private static boolean tileNowClear(RobotController rc, MapLocation tile)
+            throws GameActionException {
+        return tile != null
+                && rc.canSenseLocation(tile)
+                && rc.senseMapInfo(tile).isPassable()
+                && rc.senseRobotAtLocation(tile) == null;
+    }
+
+    private static boolean allNeighborsOpen(RobotController rc) {
+        for (Direction dir : Direction.allDirections()) {
+            if (dir != Direction.CENTER && !rc.canMove(dir)) {
+                return false;
+            }
+        }
+        return true;
     }
 
 

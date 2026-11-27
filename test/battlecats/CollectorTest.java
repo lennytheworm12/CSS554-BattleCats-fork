@@ -634,6 +634,44 @@ public class CollectorTest {
     }
 
     @Test
+    public void navigationEscapesLShapedInteriorCornerWithoutLooping() throws Exception {
+        // Reviewer regression test: walls at (7,7..11) and (4..6,7), start (6,9), target (9,12).
+        World world = new World(at(6, 9), Direction.NORTHEAST);
+        for (int y = 7; y <= 11; y++) {
+            world.walls.add(at(7, y));
+        }
+        for (int x = 4; x <= 6; x++) {
+            world.walls.add(at(x, 7));
+        }
+        Navigation navigation = new Navigation(world.id); // id=2 -> clockwise=true
+        MapLocation destination = at(9, 12);
+
+        for (int i = 0; i < 40 && !world.location.equals(destination); i++) {
+            navigation.moveToward(world.rc, destination);
+            world.nextRound();
+        }
+        assertEquals("BugNav must escape an L-shaped interior corner", destination, world.location);
+    }
+
+    @Test
+    public void navigationFlipsDirectionAfterHittingMapEdge() throws Exception {
+        // Wall blocks east from (2, 1) down to y=0 (map edge) and up to y=3; target at (5, 1).
+        World world = new World(at(2, 1), Direction.EAST);
+        for (int y = 0; y <= 3; y++) {
+            world.walls.add(at(3, y));
+        }
+        Navigation navigation = new Navigation(world.id); // clockwise=true heads south into y=0 edge
+        MapLocation destination = at(5, 1);
+
+        for (int i = 0; i < 30 && !world.location.equals(destination); i++) {
+            navigation.moveToward(world.rc, destination);
+            world.nextRound();
+        }
+        assertEquals("BugNav must flip hug direction when hitting map boundary",
+                destination, world.location);
+    }
+
+    @Test
     public void workerSweepsAdjacentPilesAndMovesInSameTurn() throws Exception {
         World world = new World(at(5, 5), Direction.EAST);
         world.robots.add(king(101, Team.A, at(15, 5)));
@@ -649,31 +687,65 @@ public class CollectorTest {
 
         assertEquals(25, world.rawCheese);
         assertEquals(2, world.pickups.size());
-        assertNotEquals("Worker must still move in the same turn after picking up cheese",
-                at(5, 5), world.location);
+        assertEquals("Worker must step toward the king in the same turn after crossing 20",
+                at(6, 5), world.location);
     }
 
     @Test
-    public void farFromKingWorkerTopsUpBeyondFortyUnlessWounded() throws Exception {
+    public void postTurnPickupCrossingThresholdReturnsInsteadOfExploring() throws Exception {
+        // Worker remembers a pile at (6, 5), is turned away (WEST) on turn 2, turns back via face,
+        // picks up 20 cheese after facing, and must move toward the king at (15, 5) on that turn.
+        World world = new World(at(5, 5), Direction.EAST);
+        world.robots.add(king(101, Team.A, at(15, 5)));
+        world.shared[0] = 15;
+        world.shared[1] = 5;
+        world.shared[2] = 1;
+        MapLocation pile = at(6, 5);
+        world.cheese.put(pile, 20);
+        // Put pile at (7, 5) on turn 1 so worker remembers it, then move pile next to rat facing WEST.
+        world.cheese.clear();
+        world.cheese.put(at(8, 5), 20);
+        BabyRat baby = new BabyRat(world.id);
+        world.takeTurn(baby); // remembers (8, 5) and moves to (6, 5)
+        world.location = at(7, 5);
+        world.direction = Direction.WEST; // facing away from remembered (8, 5)
+        world.shared[2] = world.round / 2 + 1;
+
+        world.takeTurn(baby);
+
+        assertEquals(Arrays.asList(at(8, 5)), world.pickups);
+        assertEquals(20, world.rawCheese);
+        assertEquals("Post-turn pickup crossing 20 must step toward king at (15, 5)",
+                at(8, 5), world.location);
+    }
+
+    @Test
+    public void distanceScaledTopUpBoundariesAndHurtReturn() throws Exception {
         Object[][] cases = {
-          {"far and healthy tops up at 45", 100, true},
-          {"far and wounded returns at 45", 40, false},
+            {"close (distSq=100) caps at 40", at(10, 2), 40, 100, false},
+            {"mid (distSq=101) tops up at 59", at(10, 3), 59, 100, true},
+            {"mid (distSq=101) caps at 60", at(10, 3), 60, 100, false},
+            {"far (distSq=226) tops up at 79", at(5, 3), 79, 100, true},
+            {"far (distSq=226) caps at 80", at(5, 3), 80, 100, false},
+            {"hurt boundary (hp=40) returns at 45", at(5, 3), 45, 40, false},
+            {"above hurt boundary (hp=41) tops up at 45", at(5, 3), 45, 41, true},
         };
         for (Object[] c : cases) {
-            World world = new World(at(2, 2), Direction.EAST);
+            MapLocation start = (MapLocation) c[1];
+            World world = new World(start, Direction.EAST);
             world.robots.add(king(101, Team.A, at(20, 2)));
             world.shared[0] = 20;
             world.shared[1] = 2;
             world.shared[2] = 1;
-            world.rawCheese = 45;
-            world.health = (int) c[1];
-            MapLocation pile = at(3, 2);
-            world.cheese.put(pile, 10);
+            world.rawCheese = (int) c[2];
+            world.health = (int) c[3];
+            MapLocation pile = start.add(Direction.EAST);
+            world.cheese.put(pile, 5);
 
             world.takeTurn(new BabyRat(world.id));
 
             assertEquals((String) c[0],
-                    (boolean) c[2] ? Arrays.asList(pile) : Collections.emptyList(),
+                    (boolean) c[4] ? Arrays.asList(pile) : Collections.emptyList(),
                     world.pickups);
         }
     }
