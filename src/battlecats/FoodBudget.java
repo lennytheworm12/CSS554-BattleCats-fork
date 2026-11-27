@@ -30,6 +30,14 @@ public final class FoodBudget {
   // 3mice held at 12 workers on DefaultMedium-A, and still lets the 2500 opening reach 16.
   private static final int CAPPED_CREW_BABIES = 12;
   private static final int CAPPED_CREW_BANK_FLOOR = 800;
+  // Untuned experiment: when enemy rats are actively attacking the king after cooperation, spend
+  // down to REBUILD_FOOD_FLOOR (100 = 50 rounds for one king) up to 24 babies (price band 60)
+  // rather than dying with unspent cheese in the bank.
+  private static final int EMERGENCY_DEFENSE_BABIES = 24;
+  private static final int EMERGENCY_DEFENSE_MAX_COST =
+      GameConstants.BUILD_ROBOT_BASE_COST
+          + GameConstants.BUILD_ROBOT_COST_INCREASE
+              * (EMERGENCY_DEFENSE_BABIES / GameConstants.NUM_ROBOTS_FOR_COST_INCREASE - 1);
   // Engine rule: this is the price while 12 to 15 babies are alive.
   private static final int CAPPED_CREW_COST =
       GameConstants.BUILD_ROBOT_BASE_COST
@@ -117,15 +125,29 @@ public final class FoodBudget {
    * spending reserve and growth credit apply, which also permits replacing dead opening workers.
    */
   public boolean canSpawn(int globalCheese, int ratCost) {
-    if (ratCost > 0 && ratCost <= REBUILD_MAX_COST
-        && globalCheese - ratCost >= REBUILD_FOOD_FLOOR) {
-      return true;
-    }
-    if (ratCost == CAPPED_CREW_COST && globalCheese - ratCost < CAPPED_CREW_BANK_FLOOR) {
+    return canSpawn(globalCheese, ratCost, false);
+  }
+
+  /**
+   * Same as {@link #canSpawn(int, int)}, except when {@code underAttack} is true (enemy rats in
+   * sight of the king after cooperation) the king may spend down to REBUILD_FOOD_FLOOR up to
+   * EMERGENCY_DEFENSE_MAX_COST to spawn defenders instead of dying with banked cheese.
+   */
+  public boolean canSpawn(int globalCheese, int ratCost, boolean underAttack) {
+    if (ratCost <= 0) {
       return false;
     }
-    return ratCost > 0
-        && canSpend(globalCheese, ratCost)
+    if (underAttack && ratCost <= EMERGENCY_DEFENSE_MAX_COST
+        && (long) globalCheese - ratCost >= REBUILD_FOOD_FLOOR) {
+      return true;
+    }
+    if (ratCost <= REBUILD_MAX_COST && (long) globalCheese - ratCost >= REBUILD_FOOD_FLOOR) {
+      return true;
+    }
+    if (ratCost == CAPPED_CREW_COST && (long) globalCheese - ratCost < CAPPED_CREW_BANK_FLOOR) {
+      return false;
+    }
+    return canSpend(globalCheese, ratCost)
         && (ratCost < GROWTH_COST_THRESHOLD || growthCredit >= investment(ratCost));
   }
 

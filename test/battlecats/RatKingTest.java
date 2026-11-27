@@ -91,6 +91,50 @@ public class RatKingTest {
         assertEquals(0, world.births);
         assertEquals(310, world.bank);
     }
+
+    @Test
+    public void kingPicksUpAdjacentCheeseAndRelocatesTowardVisibleMineWhenSafe() throws Exception {
+      World world = world();
+      MapLocation mine = new MapLocation(14, 10);
+      MapLocation adjacentPile = new MapLocation(11, 10);
+      world.mines.add(mine);
+      world.cheese.put(adjacentPile, 20);
+
+      new RatKing().takeTurn(world.rc);
+
+      assertEquals("King picks up adjacent cheese directly", List.of(adjacentPile), world.pickups);
+      assertEquals("King moves east toward the visible cheese mine",
+          new MapLocation(11, 10), world.location);
+    }
+
+    @Test
+    public void kingSpawnsEmergencyDefenderTowardAttackerAfterBetrayal() throws Exception {
+      World world = world(enemy(UnitType.BABY_RAT, new MapLocation(8, 10)));
+      world.cooperation = false;
+      world.bank = 200; // Below normal 300 reserve and 800 cap, above 100 rebuild floor.
+      world.ratCost = 40;
+      world.spawnCandidates = new MapLocation[] {
+          KING.translate(2, 0), KING.translate(-2, 0)
+      };
+
+      new RatKing().takeTurn(world.rc);
+
+      assertEquals(1, world.births);
+      assertEquals("Spawn closest to attacker on the west", KING.translate(-2, 0), world.lastBirth);
+    }
+
+    @Test
+    public void kingStillEvadesCatWhenNoEscapePreservesAllyDeliveryRange() throws Exception {
+      // Ally far to the east (just outside delivery range of east-ish moves after fleeing)
+      World world = world(
+          robot(UnitType.CAT, CAT_WEST, Team.NEUTRAL),
+          friend(UnitType.BABY_RAT, new MapLocation(10, 14)));
+      // Only east move (11,10) is farther from cat; (11,10) to (10,14) has distSq=17 > 9.
+      new RatKing().takeTurn(world.rc);
+
+      assertEquals("King must not freeze and die to preserve ally delivery range", 1, world.moves);
+      assertTrue(world.location.distanceSquaredTo(CAT_WEST) > KING.distanceSquaredTo(CAT_WEST));
+    }
     @Test
     public void publishesItsFinalLocationAfterEvadingACat() throws Exception {
     World world = world(robot(UnitType.CAT, CAT_WEST, Team.NEUTRAL));
@@ -390,10 +434,15 @@ public class RatKingTest {
         int bank;
         int ratCost = 10;
         int births;
+        MapLocation lastBirth;
+        MapLocation[] spawnCandidates;
         int round = 100;
         boolean buildable = true;
         boolean cooperation = true;
         final List<MapLocation> bites = new ArrayList<>();
+        final List<MapLocation> pickups = new ArrayList<>();
+        final java.util.Map<MapLocation, Integer> cheese = new java.util.HashMap<>();
+        final java.util.Set<MapLocation> mines = new java.util.HashSet<>();
         final java.util.Set<MapLocation> walls = new java.util.HashSet<>();
         final int[] shared = new int[GameConstants.SHARED_ARRAY_SIZE];
         World() {
@@ -408,6 +457,8 @@ public class RatKingTest {
         public Object invoke(Object proxy, Method method, Object[] args) {
             switch (method.getName()) {
                 case "getLocation": return location;
+                case "getMapWidth":
+                case "getMapHeight": return 30;
                 case "getTeam": return Team.A;
                 case "getType": return UnitType.RAT_KING;
                 case "getRoundNum": return round;
@@ -416,11 +467,15 @@ public class RatKingTest {
                     return bank;
                 case "getCurrentRatCost": return ratCost;
                 case "getAllLocationsWithinRadiusSquared":
+                    if (spawnCandidates != null && (Integer) args[1] == 8) {
+                        return spawnCandidates;
+                    }
                     return new MapLocation[] {location.add(Direction.EAST)};
                 case "canBuildRat":
                     return buildable && births == 0 && bank >= ratCost;
                 case "buildRat":
                     births++;
+                    lastBirth = (MapLocation) args[0];
                     bank -= ratCost;
                     return null;
                 case "senseNearbyRobots": {
@@ -430,6 +485,32 @@ public class RatKingTest {
                             .filter(r -> location.distanceSquaredTo(r.getLocation()) <= 100)
                             .toArray(RobotInfo[]::new);
                 }
+                case "senseNearbyMapInfos": {
+                    List<MapInfo> infos = new ArrayList<>();
+                    for (MapLocation m : mines) {
+                        infos.add(new MapInfo(m, true, null, false, false,
+                                cheese.getOrDefault(m, 0), TrapType.NONE, true));
+                    }
+                    for (java.util.Map.Entry<MapLocation, Integer> e : cheese.entrySet()) {
+                        if (!mines.contains(e.getKey())) {
+                            infos.add(new MapInfo(e.getKey(), true, null, false, false,
+                                    e.getValue(), TrapType.NONE, false));
+                        }
+                    }
+                    return infos.toArray(new MapInfo[0]);
+                }
+                case "canPickUpCheese": {
+                    MapLocation at = (MapLocation) args[0];
+                    return cheese.getOrDefault(at, 0) > 0
+                            && location.distanceSquaredTo(at) <= 2;
+                }
+                case "pickUpCheese": {
+                    MapLocation at = (MapLocation) args[0];
+                    bank += cheese.remove(at);
+                    pickups.add(at);
+                    return null;
+                }
+                case "isMovementReady": return true;
                 case "canMove": return true;
                 case "move": location = location.add((Direction) args[0]); moves++; return null;
                 case "readSharedArray": return shared[(Integer) args[0]];
