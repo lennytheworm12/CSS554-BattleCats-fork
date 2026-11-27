@@ -284,10 +284,42 @@ public class FoodBudgetTest {
       {"under attack at cost 60 one below 100 floor", 159, 60, true, false},
       {"under attack capped above cost 60 without growth credit", 500, 70, true, false},
       {"peaceful at cost 40 still respects 800 floor", 300, 40, false, false},
+      {"under attack rejects non-positive cost", 500, 0, true, false},
+      {"under attack handles Integer.MIN_VALUE without underflow", Integer.MIN_VALUE, 10, true, false},
     };
     for (Object[] c : cases) {
       assertEquals((String) c[0], c[4],
           new FoodBudget().canSpawn((int) c[1], (int) c[2], (boolean) c[3]));
     }
+    // Under attack with cost 70 still succeeds when growth credit covers it.
+    FoodBudget funded = new FoodBudget();
+    funded.observeStart(1000);
+    funded.recordIncome(140);
+    assertTrue("Cost 70 under attack succeeds when growth credit covers 2x cost",
+        funded.canSpawn(1140, 70, true));
+  }
+
+  @Test
+  public void kingMinedIncomeCreditsGrowthAndRollingWindowWithoutDoubleCounting() {
+    FoodBudget budget = new FoodBudget();
+    int bank = 1000;
+    budget.observeStart(bank);
+    budget.recordIncome(100);
+    bank += 100;
+    assertTrue("Mined income immediately credits growth for a 50-cheese birth",
+        budget.canSpawn(bank, 50));
+    budget.finishTurn(bank);
+
+    // Next 99 turns mine 5/turn net (-2 upkeep + 5 mined = +3/turn) -> 100-turn window >= 300.
+    for (int turn = 0; turn < 99; turn++) {
+      bank -= 2;
+      budget.observeStart(bank);
+      budget.recordIncome(5);
+      bank += 5;
+      budget.finishTurn(bank);
+    }
+    bank -= 2;
+    budget.observeStart(bank);
+    assertTrue("King-mined income counts toward canFeedAnotherKing", budget.canFeedAnotherKing());
   }
 }
